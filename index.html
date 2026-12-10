@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#111111">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
 <title>座標ナビ</title>
 <style>
 /* VOICE: 現場の道具。太く、大きく、迷わない
@@ -50,7 +54,7 @@ select,input{min-height:44px;border:1px solid var(--line);border-radius:10px;bac
 .nav{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;margin-top:8px}
 #dial{width:min(84vw,340px);height:min(84vw,340px)}
 #arr,#rose{transition:transform .25s linear;transform-origin:100px 100px}
-.dist{font-size:clamp(48px,16vw,76px);font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
+.dist{font-size:clamp(44px,14vw,72px);white-space:nowrap;font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
 .dist small{font-size:.38em;font-weight:700;margin-left:4px}
 .dir{font-size:20px;font-weight:700;margin-top:4px}
 .dxy{display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%;margin-top:10px}
@@ -102,6 +106,7 @@ select,input{min-height:44px;border:1px solid var(--line);border-radius:10px;bac
   <div class="row"><label for="avg">平均化（立ち止まって使う）</label>
     <select id="avg"><option value="1">しない</option><option value="5">5回</option><option value="10">10回</option><option value="30">30回</option></select></div>
   <div class="row"><label>コンパス</label><span id="compSt">未使用（北が上）</span></div>
+  <div class="row"><label>オフライン利用</label><span id="offSt">確認中…</span></div>
   <div class="row"><label for="decl">磁気偏角（西偏, 度）</label><input id="decl" type="number" step="0.1" inputmode="decimal" style="width:90px"></div>
   <p id="msg"></p>
 </div>
@@ -225,7 +230,7 @@ function renderList(){
   if(p)arr.sort((a,b)=>a.d-b.d);
   $('list').innerHTML=arr.length?arr.slice(0,300).map(pt=>`<li data-i="${pt.i}" class="${st.target===pt.i?'sel':''}"><b>${esc(pt.n)}</b><span>${pt.d!=null?fmtD(pt.d):pt.x.toFixed(3)+' / '+pt.y.toFixed(3)}</span></li>`).join(''):`<li class="empty">${st.points.length?'該当する点がありません':'SIMAを読み込むか、下の欄から点を追加してください'}</li>`;
 }
-const fmtD=d=>d>=1000?(d/1000).toFixed(2)+' km':d.toFixed(1)+' m';
+const fmtD=d=>d>=1000?(d/1000).toFixed(3)+' km':d.toFixed(2)+' m';
 function openSheet(){renderList();$('sheet').classList.add('on');}
 $('tgtBtn').onclick=openSheet;
 $('close').onclick=()=>$('sheet').classList.remove('on');
@@ -268,7 +273,7 @@ function paint(){
   const gN=Math.atan2(q.y-cur.y,q.x-cur.x)*180/Math.PI;
   const brg=((Math.atan2(dY,dX)*180/Math.PI-gN)%360+360)%360;
   const near=d<=Math.max(p.acc,2);
-  $('dist').innerHTML=`${d>=1000?(d/1000).toFixed(2):d<10?d.toFixed(1):d.toFixed(0)}<small>${d>=1000?'km':'m'}</small>`;
+  $('dist').innerHTML=`${d>=1000?(d/1000).toFixed(3):d.toFixed(2)}<small>${d>=1000?'km':'m'}</small>`;
   $('dist').className='dist'+(near?' near':'');
   $('dir').textContent=near?'誤差範囲内です。この周辺を探してください':`${DIR8[Math.round(brg/45)%8]}へ（${brg.toFixed(0)}°）`+(hasCompass?'':'　※北が上');
   $('dx').innerHTML=`<span>${dX>=0?'北':'南'}(X)方向</span>${Math.abs(dX).toFixed(2)} m`;
@@ -316,6 +321,12 @@ $('startBtn').onclick=async()=>{
     {enableHighAccuracy:true,maximumAge:0,timeout:30000});
   $('startBtn').style.display='none';msg('測位中…（屋外で空が開けた場所へ）');
 };
+
+// オフライン対応（https で開いたときだけ）
+if('serviceWorker' in navigator&&location.protocol==='https:'){
+  navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{$('offSt').textContent='準備完了（電波なしでも起動可）';$('offSt').style.color='var(--ok)';})
+  .catch(()=>{$('offSt').textContent='準備できません（電波のある所で開き直す）';});
+}else{$('offSt').textContent=location.protocol==='https:'?'この端末は非対応':'https で開くと有効';}
 
 draw();
 }
