@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111111">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>座標ナビ</title>
+<style>
+/* VOICE: 現場の道具。太く、大きく、迷わない
+   IDEA: 測量ポールとコンパスの文字盤
+   PICTURE: 目標点を指す大きな矢印と距離
+   COLOUR: 白地に墨、ポールの赤を1色だけ
+   LAYOUT: 縦1列。上=目標、中=矢印、下=精度と座標 */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e0e0e);--ink:light-dark(#111,#f2f2f2);--sub:light-dark(#555,#aaa);--line:light-dark(#d9d9d9,#333);--card:light-dark(#f4f4f2,#1a1a1a);--red:#d7261e;--ok:#138a36;--warn:#c98a00}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;overflow-x:clip}
+body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+button,select,input{font:inherit;font-size:16px;color:inherit}
+button{min-height:44px;border-radius:10px;border:2px solid var(--ink);background:var(--bg);padding:0 14px;font-weight:700}
+button.pri{background:var(--red);border-color:var(--red);color:#fff}
+select,input{min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--card);padding:0 10px}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.wrap{max-width:560px;margin:0 auto;padding:10px 14px 28px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<style>
+.top{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.top h1{font-size:20px;margin:0 auto 0 0;letter-spacing:.02em}
+.file{display:inline-flex;align-items:center;min-height:44px;border:2px solid var(--ink);border-radius:10px;padding:0 14px;font-weight:700;cursor:pointer}
+.file input{display:none}
+.tgt{margin-top:10px;width:100%;display:flex;justify-content:space-between;align-items:center;text-align:left;border:2px solid var(--ink);min-height:60px}
+.tgt b{font-size:24px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tgt span{font-size:13px;color:var(--sub);font-weight:400}
+</style>
+<div class="top">
+  <h1>座標ナビ</h1>
+  <select id="zone" aria-label="平面直角座標系"></select>
+  <label class="file">SIMA読込<input id="fileIn" type="file" accept=".sim,.SIM,.csv,.txt,text/plain"></label>
+</div>
+<button class="tgt" id="tgtBtn"><span>目標点<br></span><b id="tgtName">未選択</b><span>選ぶ ›</span></button>
+
+<style>
+.nav{display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;margin-top:8px}
+#dial{width:min(84vw,340px);height:min(84vw,340px)}
+#arr,#rose{transition:transform .25s linear;transform-origin:100px 100px}
+.dist{font-size:clamp(48px,16vw,76px);font-weight:800;line-height:1;font-variant-numeric:tabular-nums}
+.dist small{font-size:.38em;font-weight:700;margin-left:4px}
+.dir{font-size:20px;font-weight:700;margin-top:4px}
+.dxy{display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%;margin-top:10px}
+.dxy div{background:var(--card);border-radius:12px;padding:8px 12px;text-align:center;font-size:22px;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap}
+.dxy div span{display:block;font-size:13px;font-weight:400;color:var(--sub)}
+.near{color:var(--ok)}
+</style>
+<div class="nav">
+  <svg id="dial" viewBox="0 0 200 200" aria-label="目標点の方向">
+    <circle cx="100" cy="100" r="94" fill="var(--card)" stroke="var(--line)" stroke-width="2"/>
+    <g id="rose">
+      <g id="ticks"></g>
+      <text x="100" y="26" text-anchor="middle" font-size="16" font-weight="800" fill="var(--red)">N</text>
+      <text x="178" y="105" text-anchor="middle" font-size="12" fill="var(--sub)">E</text>
+      <text x="100" y="185" text-anchor="middle" font-size="12" fill="var(--sub)">S</text>
+      <text x="22" y="105" text-anchor="middle" font-size="12" fill="var(--sub)">W</text>
+    </g>
+    <g id="arr" style="display:none">
+      <polygon points="100,30 126,110 108,102 108,160 92,160 92,102 74,110" fill="var(--red)"/>
+      <polygon points="100,30 100,160 92,160 92,102 74,110" fill="#000" opacity=".18"/>
+    </g>
+    <g id="here" style="display:none">
+      <circle cx="100" cy="100" r="44" fill="none" stroke="var(--ok)" stroke-width="8"/>
+      <circle cx="100" cy="100" r="8" fill="var(--ok)"/>
+    </g>
+  </svg>
+  <div class="dist" id="dist">—<small>m</small></div>
+  <div class="dir" id="dir">目標点を選んでください</div>
+  <div class="dxy"><div id="dx"><span>北(X)方向</span>—</div><div id="dy"><span>東(Y)方向</span>—</div></div>
+</div>
+
+<style>
+.stat{margin-top:14px;background:var(--card);border-radius:14px;padding:12px 14px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:4px 0}
+.row label{color:var(--sub);font-size:14px}
+.acc{font-weight:800;font-size:18px;font-variant-numeric:tabular-nums}
+.bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin:4px 0 6px}
+.bar i{display:block;height:100%;width:0;background:var(--sub)}
+.mono{font-variant-numeric:tabular-nums;font-weight:700}
+#msg{font-size:14px;color:var(--sub);margin:8px 0 0}
+#startBtn{width:100%;margin-top:12px;min-height:56px;font-size:18px}
+.note{font-size:13px;color:var(--sub);margin-top:14px}
+</style>
+<button class="pri" id="startBtn">測位とコンパスを開始</button>
+<div class="stat">
+  <div class="row"><label>GPS精度</label><span class="acc" id="acc">未測位</span></div>
+  <div class="bar"><i id="accBar"></i></div>
+  <div class="row"><label>現在地 X / Y</label><span class="mono" id="cur">—</span></div>
+  <div class="row"><label for="avg">平均化（立ち止まって使う）</label>
+    <select id="avg"><option value="1">しない</option><option value="5">5回</option><option value="10">10回</option><option value="30">30回</option></select></div>
+  <div class="row"><label>コンパス</label><span id="compSt">未使用（北が上）</span></div>
+  <div class="row"><label for="decl">磁気偏角（西偏, 度）</label><input id="decl" type="number" step="0.1" inputmode="decimal" style="width:90px"></div>
+  <p id="msg"></p>
+</div>
+<p class="note">スマホ内蔵GPSの誤差は通常3〜5m、山林や建物のそばではさらに大きくなります。杭・プレートを探す目安として使い、位置出しには使わないでください。SIMAはこの端末の中だけで読み込み、どこにも送信しません。</p>
+
+<style>
+#sheet{position:fixed;inset:0;background:var(--bg);display:none;flex-direction:column;z-index:10;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+#sheet.on{display:flex}
+.sh{display:flex;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line)}
+.sh input{flex:1}
+#list{flex:1;overflow-y:auto;margin:0;padding:0 14px;list-style:none}
+#list li{display:flex;justify-content:space-between;gap:10px;align-items:center;min-height:52px;border-bottom:1px solid var(--line);cursor:pointer}
+#list li b{font-size:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#list li span{font-size:13px;color:var(--sub);white-space:nowrap;font-variant-numeric:tabular-nums}
+#list li.sel b{color:var(--red)}
+.empty{color:var(--sub);padding:20px 0}
+.add{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) minmax(0,1fr) auto;gap:6px;padding:10px 14px;border-top:1px solid var(--line)}
+</style>
+<div id="sheet" role="dialog" aria-label="目標点の選択">
+  <div class="sh"><input id="q" type="search" placeholder="点名で検索"><button id="close">閉じる</button></div>
+  <ul id="list"></ul>
+  <form class="add" id="addF">
+    <input id="fN" placeholder="点名" required>
+    <input id="fX" placeholder="X" inputmode="decimal" required>
+    <input id="fY" placeholder="Y" inputmode="decimal" required>
+    <button>追加</button>
+  </form>
+</div>
+
+</div>
+<script>
+{
+/*GK-START*/
+const ZONES=[[33,129.5],[33,131],[36,132+10/60],[33,133.5],[36,134+20/60],[36,136],[36,137+10/60],[36,138.5],[36,139+50/60],[40,140+50/60],[44,140.25],[44,142.25],[44,144.25],[26,142],[26,127.5],[26,124],[26,131],[20,136],[26,154]];
+function ll2xy(latDeg,lonDeg,zone){
+  const [p0,l0]=ZONES[zone-1],a=6378137,F=298.257222101,m0=0.9999;
+  const n=1/(2*F-1),n2=n*n,n3=n2*n,n4=n3*n,n5=n4*n;
+  const A=[1+n2/4+n4/64,-1.5*(n-n3/8-n5/64),15/16*(n2-n4/4),-35/48*(n3-5/16*n5),315/512*n4,-693/1280*n5];
+  const al=[0,n/2-2/3*n2+5/16*n3+41/180*n4-127/288*n5,13/48*n2-3/5*n3+557/1440*n4+281/630*n5,61/240*n3-103/140*n4+15061/26880*n5,49561/161280*n4-179/168*n5,34729/80640*n5];
+  const r=Math.PI/180,phi=latDeg*r,dl=(lonDeg-l0)*r,phi0=p0*r,k=m0*a/(1+n);
+  let S=A[0]*phi0;for(let j=1;j<=5;j++)S+=A[j]*Math.sin(2*j*phi0);S*=k;
+  const c=2*Math.sqrt(n)/(1+n),sp=Math.sin(phi);
+  const t=Math.sinh(Math.atanh(sp)-c*Math.atanh(c*sp)),tb=Math.sqrt(1+t*t);
+  const xi=Math.atan2(t,Math.cos(dl)),eta=Math.atanh(Math.sin(dl)/tb);
+  let x=xi,y=eta;
+  for(let j=1;j<=5;j++){x+=al[j]*Math.sin(2*j*xi)*Math.cosh(2*j*eta);y+=al[j]*Math.cos(2*j*xi)*Math.sinh(2*j*eta);}
+  return {x:k*A[0]*x-S,y:k*A[0]*y};
+}
+/*GK-END*/
+if(typeof document==='undefined'){module.exports={ll2xy};}else{
+
+const $=id=>document.getElementById(id);
+const KEY='zahyo-navi.v1';
+let st={points:[],zone:10,decl:8.2,avg:1,target:null};
+try{Object.assign(st,JSON.parse(localStorage.getItem(KEY)||'{}'));}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(st));}catch(e){}};
+let fixes=[],hx=null,hy=null,hasCompass=false,raf=0;
+
+// 系番号
+$('zone').innerHTML=ZONES.map((_,i)=>`<option value="${i+1}">第${['I','II','III','IV','V','VI','VII','VIII','IX','X','XI','XII','XIII','XIV','XV','XVI','XVII','XVIII','XIX'][i]}系</option>`).join('');
+$('zone').value=st.zone;$('avg').value=st.avg;$('decl').value=st.decl;
+$('zone').onchange=e=>{st.zone=+e.target.value;save();draw();};
+$('avg').onchange=e=>{st.avg=+e.target.value;save();draw();};
+$('decl').oninput=e=>{const v=parseFloat(e.target.value);if(!isNaN(v)){st.decl=v;save();draw();}};
+
+// 目盛り
+let tk='';for(let d=0;d<360;d+=15){const L=d%90?6:12,rd=d*Math.PI/180;tk+=`<line x1="${100+94*Math.sin(rd)}" y1="${100-94*Math.cos(rd)}" x2="${100+(94-L)*Math.sin(rd)}" y2="${100-(94-L)*Math.cos(rd)}" stroke="var(--sub)" stroke-width="${d%90?1:2}"/>`;}
+$('ticks').innerHTML=tk;
+
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const msg=t=>{$('msg').textContent=t;};
+
+// SIMA / CSV 読込
+$('fileIn').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  const buf=await f.arrayBuffer();let txt;
+  try{txt=new TextDecoder('utf-8',{fatal:true}).decode(buf);}catch(_){txt=new TextDecoder('shift_jis').decode(buf);}
+  const pts=[];
+  for(const line of txt.split(/\r?\n/)){
+    const p=line.split(',').map(s=>s.trim());
+    if(p[0]==='A01'){const x=parseFloat(p[3]),y=parseFloat(p[4]);if(!isNaN(x)&&!isNaN(y))pts.push({n:p[2]||p[1],x,y});}
+    else if(!/^[A-Z]\d\d$/.test(p[0])&&p.length>=3){const x=parseFloat(p[1]),y=parseFloat(p[2]);if(p[0]&&!isNaN(x)&&!isNaN(y))pts.push({n:p[0],x,y});}
+  }
+  if(!pts.length){msg('座標を読み取れませんでした（SIMAのA01行、または 点名,X,Y のCSVに対応）');return;}
+  st.points=pts;st.target=null;save();msg(`${f.name}：${pts.length}点を読み込みました`);
+  e.target.value='';draw();openSheet();
+};
+
+// 目標点リスト
+const pos=()=>{
+  if(!fixes.length)return null;
+  const use=fixes.slice(-st.avg).map(f=>ll2xy(f.lat,f.lon,st.zone));
+  return {x:use.reduce((s,p)=>s+p.x,0)/use.length,y:use.reduce((s,p)=>s+p.y,0)/use.length,acc:fixes[fixes.length-1].acc,lat:fixes[fixes.length-1].lat,lon:fixes[fixes.length-1].lon,n:use.length};
+};
+function renderList(){
+  const q=$('q').value.trim().toLowerCase(),p=pos();
+  let arr=st.points.map((pt,i)=>({...pt,i,d:p?Math.hypot(pt.x-p.x,pt.y-p.y):null})).filter(pt=>!q||String(pt.n).toLowerCase().includes(q));
+  if(p)arr.sort((a,b)=>a.d-b.d);
+  $('list').innerHTML=arr.length?arr.slice(0,300).map(pt=>`<li data-i="${pt.i}" class="${st.target===pt.i?'sel':''}"><b>${esc(pt.n)}</b><span>${pt.d!=null?fmtD(pt.d):pt.x.toFixed(3)+' / '+pt.y.toFixed(3)}</span></li>`).join(''):`<li class="empty">${st.points.length?'該当する点がありません':'SIMAを読み込むか、下の欄から点を追加してください'}</li>`;
+}
+const fmtD=d=>d>=1000?(d/1000).toFixed(2)+' km':d.toFixed(1)+' m';
+function openSheet(){renderList();$('sheet').classList.add('on');}
+$('tgtBtn').onclick=openSheet;
+$('close').onclick=()=>$('sheet').classList.remove('on');
+$('q').oninput=renderList;
+$('list').onclick=e=>{const li=e.target.closest('li[data-i]');if(!li)return;st.target=+li.dataset.i;save();$('sheet').classList.remove('on');draw();};
+$('addF').onsubmit=e=>{
+  e.preventDefault();const x=parseFloat($('fX').value),y=parseFloat($('fY').value);
+  if(isNaN(x)||isNaN(y))return;
+  st.points.push({n:$('fN').value.trim(),x,y});st.target=st.points.length-1;save();
+  $('fN').value=$('fX').value=$('fY').value='';$('sheet').classList.remove('on');draw();
+};
+
+// 描画
+const DIR8=['北','北東','東','南東','南','南西','西','北西'];
+function draw(){cancelAnimationFrame(raf);raf=requestAnimationFrame(paint);}
+function paint(){
+  const p=pos(),t=st.points[st.target];
+  $('tgtName').textContent=t?t.n:'未選択';
+  const heading=hasCompass&&hx!==null?((Math.atan2(hy,hx)*180/Math.PI-st.decl)+360)%360:0;
+  $('rose').style.transform=`rotate(${-heading}deg)`;
+  if(p){
+    const a=p.acc,col=a<=5?'var(--ok)':a<=15?'var(--warn)':'var(--red)';
+    $('acc').textContent=`±${a.toFixed(1)} m`+(p.n>1?`（${p.n}回平均）`:'');$('acc').style.color=col;
+    $('accBar').style.width=Math.max(5,Math.min(100,100-a*3))+'%';$('accBar').style.background=col;
+    $('cur').textContent=`${p.x.toFixed(2)} / ${p.y.toFixed(2)}`;
+  }
+  if(!t||!p){
+    $('arr').style.display='none';$('here').style.display='none';
+    $('dist').innerHTML='—<small>m</small>';
+    $('dir').textContent=!t?'目標点を選んでください':'測位を待っています…';
+    $('dx').innerHTML='<span>北(X)方向</span>—';$('dy').innerHTML='<span>東(Y)方向</span>—';return;
+  }
+  const dX=t.x-p.x,dY=t.y-p.y,d=Math.hypot(dX,dY);
+  // 座標北に対する真北の向き（子午線収差）を数値で求める
+  const q=ll2xy(p.lat+0.0005,p.lon,st.zone),cur=ll2xy(p.lat,p.lon,st.zone);
+  const gN=Math.atan2(q.y-cur.y,q.x-cur.x)*180/Math.PI;
+  const brg=((Math.atan2(dY,dX)*180/Math.PI-gN)%360+360)%360;
+  const near=d<=Math.max(p.acc,2);
+  $('dist').innerHTML=`${d>=1000?(d/1000).toFixed(2):d<10?d.toFixed(1):d.toFixed(0)}<small>${d>=1000?'km':'m'}</small>`;
+  $('dist').className='dist'+(near?' near':'');
+  $('dir').textContent=near?'誤差範囲内です。この周辺を探してください':`${DIR8[Math.round(brg/45)%8]}へ（${brg.toFixed(0)}°）`+(hasCompass?'':'　※北が上');
+  $('dx').innerHTML=`<span>${dX>=0?'北':'南'}(X)方向</span>${Math.abs(dX).toFixed(2)} m`;
+  $('dy').innerHTML=`<span>${dY>=0?'東':'西'}(Y)方向</span>${Math.abs(dY).toFixed(2)} m`;
+  $('arr').style.display=near?'none':'';$('here').style.display=near?'':'none';
+  $('arr').style.transform=`rotate(${brg-heading}deg)`;
+}
+
+// コンパス
+function onOri(e){
+  let h=null;
+  if(typeof e.webkitCompassHeading==='number')h=e.webkitCompassHeading;
+  else if(e.absolute&&typeof e.alpha==='number')h=360-e.alpha+((screen.orientation&&screen.orientation.angle)||0);
+  if(h==null)return;
+  const r=h*Math.PI/180;
+  if(hx===null){hx=Math.cos(r);hy=Math.sin(r);}else{hx=hx*.8+Math.cos(r)*.2;hy=hy*.8+Math.sin(r)*.2;}
+  if(!hasCompass){hasCompass=true;$('compSt').textContent='使用中（スマホを水平に）';}
+  draw();
+}
+async function startCompass(){
+  try{
+    if(typeof DeviceOrientationEvent!=='undefined'&&typeof DeviceOrientationEvent.requestPermission==='function'){
+      const r=await DeviceOrientationEvent.requestPermission();
+      if(r!=='granted'){$('compSt').textContent='許可されていません（北が上）';return;}
+      window.addEventListener('deviceorientation',onOri);
+    }else if('ondeviceorientationabsolute' in window){window.addEventListener('deviceorientationabsolute',onOri);}
+    else{window.addEventListener('deviceorientation',onOri);}
+    setTimeout(()=>{if(!hasCompass)$('compSt').textContent='この端末では使えません（北が上）';},3000);
+  }catch(err){$('compSt').textContent='使えません（北が上）';}
+}
+
+// 画面を消さない
+let lock=null;
+async function keepAwake(){try{if('wakeLock' in navigator)lock=await navigator.wakeLock.request('screen');}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&lock)keepAwake();});
+
+// 測位
+$('startBtn').onclick=async()=>{
+  if(!window.isSecureContext){msg('https のアドレスで開いてください（ファイルを直接開くと測位できません）');return;}
+  if(!navigator.geolocation){msg('この端末・ブラウザは位置情報に対応していません');return;}
+  await startCompass();keepAwake();
+  navigator.geolocation.watchPosition(
+    g=>{fixes.push({lat:g.coords.latitude,lon:g.coords.longitude,acc:g.coords.accuracy});if(fixes.length>60)fixes.shift();msg('');draw();if($('sheet').classList.contains('on'))renderList();},
+    err=>msg(err.code===1?'位置情報が許可されていません。ブラウザの設定で許可してください':'測位できません：'+err.message),
+    {enableHighAccuracy:true,maximumAge:0,timeout:30000});
+  $('startBtn').style.display='none';msg('測位中…（屋外で空が開けた場所へ）');
+};
+
+draw();
+}
+}
+</script>
+</body>
+</html>
